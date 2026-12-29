@@ -1,0 +1,9 @@
+{%- set profile = namespace(use=true) -%}
+{%- for m in messages -%}
+    {%- if m.get('role') in ('system', 'developer') -%}
+        {%- set profile.use = false -%}
+    {%- endif -%}
+{%- endfor -%}
+{%- if profile.use -%}
+    {%- set messages = [{'role':'system','content':__PROFILE_JSON__}] + messages -%}
+{%- endif -%}
