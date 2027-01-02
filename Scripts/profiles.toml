@@ -1,0 +1,15 @@
+[cuda]
+context_size = 65536
+threads = 6
+batch_threads = 14
+cpu_moe = 20
+reasoning_budget = 2048
+vision = true
+
+[metal]
+context_size = 16384
+threads = 6
+batch_threads = 8
+cpu_moe = 0
+reasoning_budget = 2048
+vision = false
