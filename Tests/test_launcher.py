@@ -61,6 +61,9 @@ HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--port')+1])), Handler).se
                 run("start")
                 argv = runtime / "test-args.json"
                 self.assertNotIn("--cpu-mask", json.loads(argv.read_text()))
+                def memory_args():
+                    return json.loads((runtime / "mcp.json").read_text())["mcpServers"]["memory"]["args"]
+                self.assertEqual(memory_args()[1:], ["--root", str((root / "Memories").resolve())])
                 first = json.loads(state.read_text())
                 state.unlink()
                 self.assertIn("Recovered server tracking", run("status"))
@@ -80,6 +83,12 @@ HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--port')+1])), Handler).se
                     state.write_text(json.dumps(first))
                 config = root / "robit.toml"
                 base = config.read_text()
+                shared = root / "Shared Notes"
+                base += 'memories="Shared Notes"\n'
+                config.write_text(base)
+                run("doctor", False)
+                self.assertFalse(shared.exists())
+                shared.mkdir()
                 for invalid in ('batch_size=0', 'ubatch_size=true', 'fit="off"',
                                 'batch_size=512\nubatch_size=1024', 'cpu_mask=555', 'cpu_mask="0"', 'cpu_mask_batch="zz"',
                                 'cpu_strict="false"', 'cpu_strict_batch=1'):
@@ -90,6 +99,8 @@ HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--port')+1])), Handler).se
                                   'cpu_strict=true\ncpu_strict_batch=true\n')
                 self.assertIn("CPU affinity:", run("doctor"))
                 run("restart")
+                self.assertEqual(memory_args()[1:], ["--root", str(shared.resolve()),
+                                                     "--require-existing-root"])
                 actual = json.loads(argv.read_text())
                 for flag, value in [("--batch-size", "4096"), ("--ubatch-size", "4096"),
                                     ("--fit", "off"), ("--n-cpu-moe", "19"), ("--cpu-mask", "555"),

@@ -19,6 +19,7 @@ app = FastMCP("memory")
 ROOT = Path(__file__).resolve().parents[3] / "Memories"
 CATEGORIES = ("Hardware", "Linux", "Windows", "Development", "Personal", "General")
 lock = RLock()
+REQUIRE_EXISTING_ROOT = False
 
 
 def checked(path):
@@ -32,7 +33,11 @@ def checked(path):
 def folder(name):
     if name not in (*CATEGORIES, ".history"):
         raise ValueError("Choose one of " + ", ".join(CATEGORIES))
-    checked(ROOT).mkdir(parents=True, exist_ok=True)
+    if REQUIRE_EXISTING_ROOT:
+        if not checked(ROOT).is_dir():
+            raise ValueError("Configured memory directory unavailable. Check the mount.")
+    else:
+        checked(ROOT).mkdir(parents=True, exist_ok=True)
     p = checked(ROOT / name)
     p.mkdir(exist_ok=True)
     return p
@@ -206,9 +211,11 @@ async def test():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--require-existing-root", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     ROOT = args.root.absolute()
+    REQUIRE_EXISTING_ROOT = args.require_existing_root
     if args.self_test:
         asyncio.run(test())
     else:

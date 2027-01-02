@@ -225,3 +225,17 @@ Omit keys to retain llama-server defaults or environment overrides. Larger
 microbatches may require more GPU memory. Restart after editing. Benchmarks
 record explicit batch and fit CLI arguments when process discovery succeeds.
 Environment-only settings and effective internal values are not captured.
+
+### Shared data in a dual boot setup
+
+Set optional top-level paths in the private robit.toml. For example on Linux:
+
+    context = "/mnt/c/AI/Context"
+    memories = "/mnt/c/AI/Memories"
+
+Explicit memories paths must already exist and be writable. The memory service
+will not recreate a missing configured root. Relative paths use the data root.
+Omitting memories retains automatic creation of the default Memories directory.
+Check the mounted volume before switching. Back up both stores including hidden
+history. Changing paths neither copies nor merges data. Keep runtime files local.
+Run robit doctor and restart after changes.
