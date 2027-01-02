@@ -62,6 +62,12 @@ HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--port')+1])), Handler).se
                 argv = runtime / "test-args.json"
                 self.assertNotIn("--cpu-mask", json.loads(argv.read_text()))
                 first = json.loads(state.read_text())
+                state.unlink()
+                self.assertIn("Recovered server tracking", run("status"))
+                self.assertEqual(first, json.loads(state.read_text()))
+                state.write_text(json.dumps(dict(first, created=0)))
+                self.assertIn("Recovered server tracking", run("status"))
+                self.assertEqual(first, json.loads(state.read_text()))
                 self.assertIn("Ready", run("status"))
                 self.assertIn(json.dumps('Test "quoted" prompt')[1:-1],
                               (runtime / "Qwen4-personalized.jinja").read_text())
@@ -94,3 +100,9 @@ HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--port')+1])), Handler).se
             finally:
                 run("stop")
             self.assertFalse(state.exists())
+            with socket.socket() as unrelated:
+                unrelated.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                unrelated.bind(("127.0.0.1", port))
+                unrelated.listen()
+                run("stop", False)
+                self.assertFalse(state.exists())

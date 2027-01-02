@@ -165,20 +165,69 @@ class Launcher:
             args.extend(["--mmproj", projector])
         return list(map(str, args)) + self.affinity + self.batch_args
 
+    def recover(self):
+        # Only adopt a single instance with this launcher's private runtime,
+        # executable, account, model and full set of generated file arguments.
+        expected = {
+            "-m": self.model / "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            "--chat-template-file": self.template,
+            "--mcp-servers-config": self.runtime / "mcp.json",
+            "--ui-config-file": self.runtime / "webui.json",
+            "--host": HOST, "--port": self.port,
+        }
+        owner = psutil.Process().username()
+        matches = []
+        for pid in psutil.pids():
+            try:
+                proc = psutil.Process(pid)
+                args = proc.cmdline()
+                if str(self.template) not in args or proc.username() != owner:
+                    continue
+                if Path(proc.cwd()).resolve() != self.runtime.resolve():
+                    continue
+                exe = Path(proc.exe()).resolve()
+                if exe != self.binary:
+                    # A Unix shebang script appears as the interpreter's first argument.
+                    if WIN or args[1:2] != [str(self.binary)]:
+                        continue
+                    with self.binary.open("rb") as source:
+                        if source.read(2) != b"#!":
+                            continue
+                if all(args.count(k) == 1 and args[args.index(k)+1:args.index(k)+2] == [str(v)]
+                       for k, v in expected.items()):
+                    matches.append(proc)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        if len(matches) > 1:
+            raise ValueError("Multiple matching servers. Refusing to adopt any PID.")
+        if matches:
+            proc = matches[0]
+            if not proc.is_running():
+                raise ValueError("Server changed during discovery. Retry status.")
+            write(self.state, dict(pid=proc.pid, created=proc.create_time(),
+                                   exe=str(Path(proc.exe()).resolve()), port=self.port))
+            print("Recovered server tracking for PID", proc.pid)
+            return proc
+        with socket.socket() as sock:
+            sock.settimeout(0.5)
+            if sock.connect_ex((HOST, self.port)) == 0:
+                raise ValueError(f"Unmanaged listener on {self.url}. Refusing to control it.")
+        return None
+
     def process(self):
         if not self.state.exists():
-            return None
+            return self.recover()
         data = json.loads(read(self.state))
         try:
             proc = psutil.Process(data["pid"])
             if proc.create_time() != data["created"] or proc.status() == psutil.STATUS_ZOMBIE:
-                return None
+                return self.recover()
             if Path(proc.exe()).resolve() != Path(data["exe"]) or str(self.template) not in proc.cmdline():
                 raise ValueError("Process identity mismatch. Refusing to control this PID.")
             self.url = f"http://{HOST}:{int(data['port'])}"
             return proc
         except psutil.NoSuchProcess:
-            return None
+            return self.recover()
 
     def ready(self):
         try:
@@ -232,7 +281,9 @@ class Launcher:
                 proc.terminate()
                 proc.wait(timeout=30)
                 print("Stopped", proc.pid)
-            self.state.unlink(missing_ok=True)
+                self.state.unlink(missing_ok=True)
+            elif action == "stop":
+                print("No matching server found.")
             if action == "stop":
                 return
             self.url = f"http://{HOST}:{self.port}"
