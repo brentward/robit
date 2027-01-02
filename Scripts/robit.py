@@ -7,6 +7,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -62,6 +63,37 @@ class Launcher:
         self.url = f"http://{HOST}:{self.port}"
         profile = options.pop("profile", "metal" if sys.platform == "darwin" else "cuda")
         profiles = tomllib.loads(read(REPO / "Scripts/profiles.toml"))
+        self.batch_args = []
+        for key in ("batch_size", "ubatch_size"):
+            if key in options:
+                size = options[key]
+                if type(size) is not int or size <= 0:
+                    raise ValueError(f"{key} must be a positive integer")
+        if options.get("ubatch_size", 0) > options.get("batch_size", float("inf")):
+            raise ValueError("ubatch_size cannot exceed batch_size")
+        for key in ("batch_size", "ubatch_size"):
+            if key in options:
+                self.batch_args.extend(["--" + key.replace("_", "-"), str(options.pop(key))])
+        if "fit" in options:
+            fit = options.pop("fit")
+            if type(fit) is not bool:
+                raise ValueError("fit must be true or false")
+            self.batch_args.extend(["--fit", "on" if fit else "off"])
+        self.affinity = []
+        for suffix in ("", "_batch"):
+            mask = "cpu_mask" + suffix
+            strict = "cpu_strict" + suffix
+            if mask in options:
+                value = options.pop(mask)
+                if (not isinstance(value, str) or not re.fullmatch("[0-9a-fA-F]+", value)
+                        or not int(value, 16)):
+                    raise ValueError(f'{mask} must be a nonzero quoted hex mask, e.g. "555"')
+                self.affinity.extend(["--" + mask.replace("_", "-"), value])
+            if strict in options:
+                value = options.pop(strict)
+                if not isinstance(value, bool):
+                    raise ValueError(f"{strict} must be true or false")
+                self.affinity.extend(["--" + strict.replace("_", "-"), str(int(value))])
         self.settings = profiles[profile] | options
         if self.settings.keys() != profiles[profile].keys():
             raise ValueError(f"Unknown configuration keys: {self.settings.keys() - profiles[profile].keys()}")
@@ -107,6 +139,16 @@ class Launcher:
                          "--load-mode", "--reasoning-budget", "--ui-config-file"):
                 if flag not in help_text:
                     raise ValueError(f"Check llama-server version, missing {flag}")
+            if self.batch_args:
+                for flag in self.batch_args[::2]:
+                    if flag not in help_text.split():
+                        raise ValueError(f"Check llama-server version, missing {flag}")
+                print("Batch and fit:", *self.batch_args)
+            if self.affinity:
+                for flag in self.affinity[::2]:
+                    if flag not in help_text.split():
+                        raise ValueError(f"Check llama-server version, missing {flag}")
+                print("CPU affinity:", *self.affinity)
             subprocess.run([python, service, "--self-test"], check=True)
             print("Server:", self.binary, "\nModel:", model, "\nSettings:", s)
             print("Context and prerequisites OK. GPU inference still needs a live test.")
@@ -121,7 +163,7 @@ class Launcher:
             args.extend(["--n-cpu-moe", s["cpu_moe"]])
         if s["vision"]:
             args.extend(["--mmproj", projector])
-        return list(map(str, args))
+        return list(map(str, args)) + self.affinity + self.batch_args
 
     def process(self):
         if not self.state.exists():
@@ -218,10 +260,21 @@ if __name__ == "__main__":
         os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("action", nargs="?", default="status",
-                        choices="init doctor start stop restart status open".split())
+                        choices="init doctor start stop restart status open benchmark".split())
     parser.add_argument("-v", "--verbose", action="store_true")
+    if "benchmark" in sys.argv[1:]:
+        parser.add_argument("--runs", type=int, default=3)
+        parser.add_argument("--tokens", type=int, default=1024)
+        parser.add_argument("--prompt-tokens", type=int, help="Exact synthetic input length (default: original log)")
+        parser.add_argument("--label", default="")
+        parser.add_argument("--port", type=int)
     args = parser.parse_args()
     try:
-        Launcher().run(args.action, args.verbose)
+        launcher = Launcher()
+        if args.action == "benchmark":
+            from robit_benchmark import benchmark
+            benchmark(launcher.root, args.port or launcher.port, args)
+        else:
+            launcher.run(args.action, args.verbose)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, psutil.Error) as exc:
         sys.exit(f"Robit: {exc}")

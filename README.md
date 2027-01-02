@@ -171,3 +171,57 @@ logs or enabling new clients.
 
 Before publishing check git status, git ls-files and git log --format=fuller.
 Choose a public-safe commit identity and review staged diffs. Check licenses separately for third-party assets.
+
+## Benchmark a running server
+
+Run `robit benchmark --label baseline` on an idle machine with llama-server
+running. A manually launched instance works too. Use `--port 8081` to select
+another local port. The command leaves the server and system settings alone.
+Avoid other requests until the test finishes. It consumes the server slot and
+may displace cached chat prefixes.
+
+A 64-token warm-up precedes three measured 1024-token completions. Override
+with `--runs 5 --tokens 2048`. Use the same parameters for each comparison.
+The workload sends a synthetic log directly to /completion, without the chat
+template, history, memory tools or images. It requests greedy decoding, seed
+42, disabled prompt reuse and ignored EOS. This measures text throughput,
+not chat quality. Output can vary across devices. Truncated generations or
+changes in prompt token count invalidate the measurement.
+
+Compare median generation speed, range, prompt speed and minimum free VRAM.
+Host and NVIDIA measurements span the entire request including prompt evaluation.
+CPU and GPU utilization are system-wide. Per-process RSS includes mapped pages.
+Sampling at roughly 250 ms can miss brief peaks. Missing telemetry is unavailable,
+not zero. Power profile and listener argument discovery are best effort. Check
+the printed flags before comparing manually started servers.
+
+Each run updates a timestamped JSON report in Benchmarks under the private
+data root. It includes configuration, model filename, system and driver details,
+label, timings and samples. No prompt text, template or generated content is
+saved in the report. Review before sharing. A partial report can remain if a
+later run fails. Compare completed runs with requested_runs.
+
+### Optional CPU affinity
+
+Set cpu_mask and cpu_mask_batch in the private robit.toml as quoted hexadecimal
+strings without a 0x prefix. Bit 0 selects logical CPU 0. Use TOML booleans
+for cpu_strict and cpu_strict_batch. Omitted settings leave the corresponding
+llama-server defaults in place, including batch inheritance. Check CPU numbering
+on each machine before enabling affinity. Run robit doctor and robit restart
+after changes. No affinity flags are sent by default.
+
+### Persistent batch settings
+
+Optional top-level keys in the private robit.toml are batch_size and ubatch_size
+(positive integers for logical and physical batches) and fit (a TOML boolean).
+For example, to set both batches explicitly and disable automatic fitting on
+a machine where you have verified memory headroom:
+
+    batch_size = 4096
+    ubatch_size = 4096
+    fit = false
+
+Omit keys to retain llama-server defaults or environment overrides. Larger
+microbatches may require more GPU memory. Restart after editing. Benchmarks
+record explicit batch and fit CLI arguments when process discovery succeeds.
+Environment-only settings and effective internal values are not captured.

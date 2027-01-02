@@ -29,7 +29,12 @@ import sys
 from http.server import HTTPServer, BaseHTTPRequestHandler
 if '--help' in sys.argv:
     print('--mcp-servers-config --lazy-mode --chat-template-file --load-mode --reasoning-budget --ui-config-file')
+    print('--batch-size --ubatch-size --fit')
+    print('--cpu-mask --cpu-mask-batch --cpu-strict --cpu-strict-batch')
     sys.exit()
+import json
+with open("test-args.json", "w") as f:
+    json.dump(sys.argv, f)
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -54,6 +59,8 @@ HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--port')+1])), Handler).se
             run("doctor")
             try:
                 run("start")
+                argv = runtime / "test-args.json"
+                self.assertNotIn("--cpu-mask", json.loads(argv.read_text()))
                 first = json.loads(state.read_text())
                 self.assertIn("Ready", run("status"))
                 self.assertIn(json.dumps('Test "quoted" prompt')[1:-1],
@@ -65,7 +72,24 @@ HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--port')+1])), Handler).se
                     run("stop", False)
                 finally:
                     state.write_text(json.dumps(first))
+                config = root / "robit.toml"
+                base = config.read_text()
+                for invalid in ('batch_size=0', 'ubatch_size=true', 'fit="off"',
+                                'batch_size=512\nubatch_size=1024', 'cpu_mask=555', 'cpu_mask="0"', 'cpu_mask_batch="zz"',
+                                'cpu_strict="false"', 'cpu_strict_batch=1'):
+                    config.write_text(base + invalid)
+                    run("doctor", False)
+                config.write_text(base + 'batch_size=4096\nubatch_size=4096\nfit=false\n'
+                                  'cpu_moe=19\ncpu_mask="555"\ncpu_mask_batch="ff555"\n'
+                                  'cpu_strict=true\ncpu_strict_batch=true\n')
+                self.assertIn("CPU affinity:", run("doctor"))
                 run("restart")
+                actual = json.loads(argv.read_text())
+                for flag, value in [("--batch-size", "4096"), ("--ubatch-size", "4096"),
+                                    ("--fit", "off"), ("--n-cpu-moe", "19"), ("--cpu-mask", "555"),
+                                    ("--cpu-mask-batch", "ff555"), ("--cpu-strict", "1"),
+                                    ("--cpu-strict-batch", "1")]:
+                    self.assertEqual(actual[actual.index(flag) + 1], value)
                 self.assertNotEqual(first["pid"], json.loads(state.read_text())["pid"])
             finally:
                 run("stop")

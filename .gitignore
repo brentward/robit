@@ -34,3 +34,4 @@ WINDOWS.md
 MEMORY_RULES.md
 !/Examples/Context/*.md
 /robit.toml
+/Benchmarks/
