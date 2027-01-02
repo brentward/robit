@@ -3,14 +3,16 @@
 function robit {
     $launcher = Join-Path $PSScriptRoot 'robit.py'
 
-    $arguments = foreach ($argument in $args) {
-        if ($argument -eq '-Verbose') {
-            '--verbose'
+    $arguments = @(
+        foreach ($argument in $args) {
+            if ($argument -eq '-Verbose') {
+                '--verbose'
+            }
+            else {
+                $argument
+            }
         }
-        else {
-            $argument
-        }
-    }
+    )
 
     uv run --script $launcher @arguments
 }
