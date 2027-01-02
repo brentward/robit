@@ -49,6 +49,11 @@ class Launcher:
         def location(key, default):
             return (self.root / Path(options.pop(key, default)).expanduser()).resolve()
 
+        self.external_memories = "memories" in options
+        if self.external_memories and (not isinstance(options["memories"], str)
+                                       or not options["memories"].strip()):
+            raise ValueError("memories must be a nonempty directory path")
+        self.memories = location("memories", "Memories")
         self.context = location("context", "Context")
         self.model = location("model_dir", "Models/Qwen4-35B-A3B")
         self.runtime = self.root / "RobitRuntime"
@@ -111,6 +116,14 @@ class Launcher:
         memory = REPO / "Services/Memory"
         python = memory / ".venv" / ("Scripts/python.exe" if WIN else "bin/python")
         service = memory / "server.py"
+        service_args = [str(service), "--root", str(self.memories)]
+        if self.external_memories:
+            if not self.memories.is_dir() or not os.access(self.memories, os.R_OK | os.W_OK | os.X_OK):
+                raise ValueError(f"Check mount and permissions for configured memories: {self.memories}")
+            service_args.append("--require-existing-root")
+        if not generate:
+            print("Context:", self.context)
+            print("Memories:", self.memories)
         model = self.model / "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
         projector = self.model / "mmproj-BF16.gguf"
         s = self.settings
@@ -131,7 +144,7 @@ class Launcher:
             write(self.template, personalized)
             write(ui, {"pasteLongTextToFileLen": 0, "enableMcp": True})
             write(mcp, {"mcpServers": {"memory": {"command": str(python),
-                   "args": [str(service), "--root", str(self.root / "Memories")]}}})
+                   "args": service_args}}})
         else:
             help_text = subprocess.check_output([self.binary, "--help"], stderr=subprocess.STDOUT,
                                                 text=True, errors="replace", timeout=30)
